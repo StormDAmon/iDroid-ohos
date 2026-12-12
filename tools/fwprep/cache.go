@@ -622,10 +622,25 @@ func HostOptions() Options {
 	// The phone's build is GOOS=android, which "linux" does not match: NoPauth looks for
 	// both. Ldar is left as it was, so that this changes nothing on a phone with PAuth.
 	linux := runtime.GOOS == "linux" || runtime.GOOS == "android"
+	// NoPauth is needed not only when the CPU lacks PAC hardware, but also when the
+	// kernel has PAC hardware but does not implement PR_PAC_SET_ENABLED_KEYS (e.g.
+	// HarmonyOS's HongMeng Kernel). In that case ikernel cannot turn the PAC keys off,
+	// so the guest must not execute PAC instructions at all: we rewrite them to their
+	// plain forms here.
+	noPauth := linux && runtime.GOARCH == "arm64" && (!hostHWCap(hwcapPACA) || !pacPrctlWorks())
 	return Options{
 		Ldar:    runtime.GOOS == "linux" && runtime.GOARCH == "arm64" && !hostHWCap(hwcapLRCPC),
-		NoPauth: linux && runtime.GOARCH == "arm64" && !hostHWCap(hwcapPACA),
+		NoPauth: noPauth,
 	}
+}
+
+// pacPrctlWorks reports whether the host kernel implements PR_PAC_SET_ENABLED_KEYS
+// (Linux 5.13+, or a backport). We probe with arg2=0 (query), which does not change
+// the current process's PAC key state.
+func pacPrctlWorks() bool {
+	const prPacSetEnabledKeys = 60
+	_, _, errno := syscall.Syscall6(syscall.SYS_PRCTL, prPacSetEnabledKeys, 0, 0, 0, 0, 0)
+	return errno == 0
 }
 
 const (

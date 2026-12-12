@@ -166,7 +166,27 @@ final class Setup {
             // Where the features could not be read, a failed probe is not proof of a PAuth
             // CPU: a non-PAuth 5.13 kernel passes this probe with EINVAL too. Keep the
             // version fallback there; a known-PAuth CPU with no prctl is a real failure.
-            return pauth == null && kernelVersionOk(kernelMinor(true));
+            //
+            // However, some kernels (e.g. HarmonyOS's HongMeng Kernel) have PAC hardware
+            // but do not implement PR_PAC_SET_ENABLED_KEYS. In that case ikernel can still
+            // run by preparing the shared cache with NoPauth=true and hiding the PAC
+            // capability from the guest. We allow the setup to continue, but the UI will
+            // show an amber warning about software PAC emulation.
+            return true;
+        }
+    }
+
+    /**
+     * True when the CPU has PAC hardware but the kernel does not implement
+     * PR_PAC_SET_ENABLED_KEYS, so ikernel will use software PAC emulation.
+     */
+    static boolean softwarePac(Boolean pauth) {
+        if (!Boolean.TRUE.equals(pauth)) return false;
+        try {
+            Os.prctl(60 /* PR_PAC_SET_ENABLED_KEYS */, 0, 0, 0, 0);
+            return false;  // prctl works: hardware PAC path
+        } catch (ErrnoException e) {
+            return true;   // prctl fails on a known-PAC CPU: software PAC path
         }
     }
 

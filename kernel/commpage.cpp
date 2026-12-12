@@ -4,6 +4,7 @@
 // (layout version 1). Offsets from xnu osfmk/arm/cpu_capabilities.h.
 #include <sys/auxv.h>
 #include <sys/mman.h>
+#include <sys/prctl.h>
 #include <sys/sysinfo.h>
 #include <unistd.h>
 
@@ -63,7 +64,16 @@ uint64_t capabilities(int ncpu) {
   if (hw & HWCAP_LRCPC) c |= 0x1000000000000ull;
   if (hw & HWCAP_ILRCPC) c |= 0x2000000000000ull;
   if (hw & HWCAP_JSCVT) c |= 0x4000000000000ull;
-  if (hw & HWCAP_PACA) c |= 0x8000000000000ull;    // instructions exist; keys are off
+  // Only expose the PAC capability bit to the guest when the host kernel lets us
+  // turn the PAC keys off (Linux 5.13+ or a backport). On kernels that have PAC
+  // hardware but no PR_PAC_SET_ENABLED_KEYS (e.g. HarmonyOS's HongMeng Kernel),
+  // we cannot run with unsigned pointers, so we must not let dyld take the
+  // signed-pointer path. Hiding the bit makes dyld treat the CPU as having no
+  // PAC, which matches the NoPauth-prepared shared cache.
+  static const bool pac_prctl_works = [] {
+    return prctl(60 /* PR_PAC_SET_ENABLED_KEYS */, 0, 0, 0, 0) == 0;
+  }();
+  if ((hw & HWCAP_PACA) && pac_prctl_works) c |= 0x8000000000000ull;
   if (hw & HWCAP_DCPOP) c |= 0x10000000000000ull;
   if (hw2 & HWCAP2_DCPODP) c |= 0x20000000000000ull;
   if (hw & HWCAP_USCAT) c |= 0x40000000000000ull;  // LSE2
