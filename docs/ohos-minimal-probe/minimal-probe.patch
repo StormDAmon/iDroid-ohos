@@ -1,0 +1,58 @@
+diff --git a/app/src/dev/idroid/panel/Setup.java b/app/src/dev/idroid/panel/Setup.java
+index 8c99e91..faa78e7 100644
+--- a/app/src/dev/idroid/panel/Setup.java
++++ b/app/src/dev/idroid/panel/Setup.java
+@@ -156,18 +156,9 @@ final class Setup {
+     }
+ 
+     static boolean kernelOk(Boolean pauth) {
+-        if (Boolean.FALSE.equals(pauth)) return kernelVersionOk(kernelMinor(false));
+-        // 5.13+, or a kernel with the prctl backported (Android 5.10 GKI). No key is
+-        // selected, so this process's key state does not change.
+-        try {
+-            Os.prctl(60 /* PR_PAC_SET_ENABLED_KEYS */, 0, 0, 0, 0);
+-            return true;
+-        } catch (ErrnoException e) {
+-            // Where the features could not be read, a failed probe is not proof of a PAuth
+-            // CPU: a non-PAuth 5.13 kernel passes this probe with EINVAL too. Keep the
+-            // version fallback there; a known-PAuth CPU with no prctl is a real failure.
+-            return pauth == null && kernelVersionOk(kernelMinor(true));
+-        }
++        // MINIMAL-PROBE: 鸿蒙 PC 最小验证 —— 跳过 prctl 探测，让向导继续走下去，
++        // 看 ikernel 究竟在哪一步崩。这只是一个诊断 patch，不要合到 main。
++        return true;
+     }
+ 
+     private static boolean kernelVersionOk(int minor) {
+diff --git a/kernel/commpage.cpp b/kernel/commpage.cpp
+index bc9c1ab..dfa5f17 100644
+--- a/kernel/commpage.cpp
++++ b/kernel/commpage.cpp
+@@ -63,7 +63,9 @@ uint64_t capabilities(int ncpu) {
+   if (hw & HWCAP_LRCPC) c |= 0x1000000000000ull;
+   if (hw & HWCAP_ILRCPC) c |= 0x2000000000000ull;
+   if (hw & HWCAP_JSCVT) c |= 0x4000000000000ull;
+-  if (hw & HWCAP_PACA) c |= 0x8000000000000ull;    // instructions exist; keys are off
++  // MINIMAL-PROBE: 鸿蒙 PC 最小验证 —— 即使 host 有 PAC 硬件也不告诉 guest，
++  // 让 dyld 走"无 PAC"路径，避免给共享缓存里的指针签名。诊断 patch，不要合到 main。
++  // if (hw & HWCAP_PACA) c |= 0x8000000000000ull;    // instructions exist; keys are off
+   if (hw & HWCAP_DCPOP) c |= 0x10000000000000ull;
+   if (hw2 & HWCAP2_DCPODP) c |= 0x20000000000000ull;
+   if (hw & HWCAP_USCAT) c |= 0x40000000000000ull;  // LSE2
+diff --git a/kernel/signals.cpp b/kernel/signals.cpp
+index 8c7eb31..b18c700 100644
+--- a/kernel/signals.cpp
++++ b/kernel/signals.cpp
+@@ -687,9 +687,10 @@ ThreadHost* thread_prepare() {
+   // A processor without PAuth has no keys (its PAC instructions trap: isa_compat.cpp); one
+   // with them cannot run the cache with its keys on, which needs the key-control prctl
+   // (Linux 5.13, or a backport such as Android 5.10 GKI) to turn off.
++  // MINIMAL-PROBE: 鸿蒙 PC 最小验证 —— 把 prctl fatal 改成 logf + 继续，
++  // 让 ikernel 启动走下去看第一站 fatal 在哪。这只是诊断 patch，不要合到 main。
+   if (prctl(60 /* PR_PAC_SET_ENABLED_KEYS */, 0xf, 0, 0, 0) != 0 && (getauxval(AT_HWCAP) & HWCAP_PACA))
+-    fatal("the processor has pointer authentication, and its keys cannot be turned off "
+-          "(PR_PAC_SET_ENABLED_KEYS needs Linux 5.13 or later, or a kernel with the backport)");
++    logf("ikernel: MINIMAL-PROBE prctl(PR_PAC_SET_ENABLED_KEYS) failed, continuing anyway");
+   return th;
+ }
+ 
